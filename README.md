@@ -5,6 +5,7 @@
 - **基岩版模型**（`.geo.json`，format 1.8.0 / 1.12.0 / 1.16.0）
 - **GeckoLib 动画**（Bedrock animation 1.8 格式，含 Molang 表达式）
 - **YSM（Yes Steve Model）模型包**（文件夹结构或 `.zip` 包）
+- **双渲染后端**：WebGL2（默认）与 WebGPU（可选，自动回退）
 - **仅需皮肤纹理的玩家模型**（Steve 粗手臂 / Alex 细手臂，64×64 与 64×32 旧版皮肤）
 
 > 重要：官方 `.ysm` 是加密格式，浏览器端无法解密。本插件支持 YSM 的 **zip / 文件夹** 两种未加密形式；遇到加密 `.ysm` 会抛出一个带说明的 `YsmEncryptedError`，不会做破解。
@@ -30,7 +31,8 @@ npm run build      # 生成 dist/（ESM + UMD + d.ts）
 | `dist/mc-model-kit.js` | ESM，`import` 使用 |
 | `dist/mc-model-kit.umd.cjs` | UMD，three 外置；适合打包器 / `require` |
 | `dist/mc-model-kit.standalone.umd.cjs` | 独立 UMD，three + fflate 已打包，`<script>` 单文件直接用 |
-| `dist/index.d.ts` | TypeScript 类型声明 |
+| `dist/mc-model-kit-webgpu.js` | 可选 ESM 入口 `mc-model-kit/webgpu`，WebGPU 渲染器工厂 |
+| `dist/index.d.ts` / `dist/webgpu.d.ts` | TypeScript 类型声明 |
 | `dist/*.map` | source map |
 
 ESM 版把 `three` 作为 peer dependency；`dist/mc-model-kit.standalone.umd.cjs` 为了方便 `<script>` 使用，内置了 three。`fflate` 已打包进产物（用于 zip 解压）。
@@ -386,7 +388,46 @@ Demo 支持：
 
 ---
 
-## 8. 目录结构
+## 8. WebGPU 与 WebGL2 双后端
+
+默认行为没有变化：不传 `renderer` 时仍然创建经典 `THREE.WebGLRenderer`（WebGL2）。
+
+要使用 WebGPU，从可选入口 `mc-model-kit/webgpu` 创建渲染器，再交给 viewer：
+
+```ts
+import { createViewer } from "mc-model-kit";
+import { createWebGPURenderer, isWebGPUAvailable } from "mc-model-kit/webgpu";
+
+const created = await createWebGPURenderer({
+  canvas,
+  antialias: true,
+  alpha: true,
+  powerPreference: "high-performance",
+});
+
+// created.backend 是实际生效的后端："webgpu" 或 "webgl"
+const viewer = createViewer({ canvas, renderer: created.renderer });
+console.log(viewer.backend, viewer.isWebGPU);
+```
+
+也可以完全自己创建渲染器（例如 UMD / standalone 构建）：
+
+```ts
+const renderer = new WebGPURenderer({ canvas, antialias: true });
+await renderer.init(); // 必须，render() 之前
+const viewer = createViewer({ canvas, renderer });
+```
+
+要点：
+
+- `three/webgpu` 的 `WebGPURenderer` 在不支持 WebGPU 的环境里会自动回退到内置 WebGL2 后端；`createWebGPURenderer()` 会返回 `backend`、`fellBack` 和 `fallbackReason`，不用自己写 try/catch。
+- 主入口 `mc-model-kit` 不包含任何 WebGPU / TSL 代码，只有 `import "mc-model-kit/webgpu"` 时才会加载 three 的 WebGPU 部分。
+- 场景、几何体、材质与 WebGL2 路径共用同一份 `three.core.js`，`MeshLambertMaterial`、`MeshBasicMaterial`、`CanvasTexture`、`GridHelper` 在两个后端都受支持。
+- 同一个 `<canvas>` 只能创建一种 GPU 上下文。从 WebGL2 切到 WebGPU（或反向）必须换新的 canvas 元素。
+- `EffectComposer` / `GodraysPass` 等后处理是 WebGL 专用的；WebGPU 下要用 `three/tsl` 的节点式后处理。
+- 无 WebGPU 的浏览器（或旧 Safari）会自动走回退路径，功能保持一致。
+
+## 9. 目录结构
 
 ```
 mc-model-kit/
@@ -407,6 +448,8 @@ mc-model-kit/
 │  │  ├─ loadPackage.ts            # zip 读取、ysm.json、贴图/动画解析
 │  │  └─ errors.ts                 # YsmEncryptedError / JavaModelJsonError
 │  ├─ util/image.ts                # 图片解码 / CanvasTexture
+│  ├─ renderer/types.ts            # 后端类型 / 实际后端判定
+│  ├─ webgpu.ts                    # 可选入口：WebGPURenderer 工厂
 │  └─ viewer/MinecraftModelViewer.ts
 ├─ demo/                           # demo 逻辑与样式
 ├─ public/test/                    # 测试素材
@@ -414,12 +457,13 @@ mc-model-kit/
 ├─ index.html
 ├─ package.json
 ├─ vite.config.ts
+├─ vite.config.webgpu.ts
 └─ tsconfig*.json
 ```
 
 ---
 
-## 9. 已知限制
+## 10. 已知限制
 
 - 不支持加密 `.ysm`（官方格式，无法在浏览器解密）。
 - 不支持 Java 版方块/物品 JSON（`elements` + `textures`）；会明确报错。
@@ -427,6 +471,7 @@ mc-model-kit/
 - Molang 只实现常用子集，不是完整 Molang 运行时。
 - 透明材质使用 `alphaTest`，没有按深度排序的半透明面（Minecraft 风格 cutout 足够）。
 - 浏览器端只做单模型查看；没有实体 AI、物理、碰撞。
+- WebGPU 需要浏览器支持（Chrome/Edge 113+、新版 Safari）；无支持时自动回退 WebGL2。CI 无 GPU，只验证 WebGL2 与回退路径，WebGPU 真机路径需在本地浏览器确认。
 
 ## License / 许可证与保留要求
 

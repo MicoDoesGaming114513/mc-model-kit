@@ -2,6 +2,9 @@ import { MinecraftModelViewer } from "./viewer/MinecraftModelViewer";
 import type { ViewerOptions } from "./viewer/MinecraftModelViewer";
 
 export { MinecraftModelViewer };
+export type { RendererBackend, ViewerRenderer } from "./renderer/types";
+export { resolveRendererBackend } from "./renderer/types";
+
 export type {
   ViewerOptions,
   ModelInfo,

@@ -4,14 +4,11 @@ import {
   MinecraftModelViewer,
   YsmEncryptedError,
   type ModelInfo,
+  type ViewerRenderer,
 } from "../src";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#viewport")!;
-const viewer = new MinecraftModelViewer({
-  canvas,
-  autoRotate: true,
-  showGrid: true,
-});
+let viewer: MinecraftModelViewer;
 
 declare global {
   interface Window {
@@ -19,7 +16,6 @@ declare global {
     __ready: boolean;
   }
 }
-window.viewer = viewer;
 
 const statusBadge = document.querySelector<HTMLDivElement>("#statusBadge")!;
 const dropZone = document.querySelector<HTMLDivElement>("#dropZone")!;
@@ -107,7 +103,7 @@ function refreshInfo(info: ModelInfo | null): void {
 }
 
 function syncTimeline(): void {
-  if (scrubbing) return;
+  if (scrubbing || !viewer) return;
   const player = viewer.animationPlayer;
   if (!player) return;
   const length = player.animationLength;
@@ -297,11 +293,73 @@ document.querySelector<HTMLButtonElement>("#flipBtn")!.addEventListener("click",
   hint.textContent = flipped ? "模型翻转 180°" : "模型恢复朝向";
 });
 
+const backendBadge = document.querySelector<HTMLElement>("#backendBadge")!;
+const backendSelect = document.querySelector<HTMLSelectElement>("#backendSelect")!;
+const backendNote = document.querySelector<HTMLElement>("#backendNote")!;
+
 const params = new URLSearchParams(location.search);
-const initialSample = params.get("sample");
-if (initialSample) {
-  window.__ready = false;
-  void loadSample(initialSample);
-} else {
-  void loadSample("skin-steve");
+const requestedBackend = (params.get("backend") || "auto").toLowerCase();
+backendSelect.value = requestedBackend === "webgpu" || requestedBackend === "webgl"
+  ? requestedBackend
+  : "auto";
+backendSelect.addEventListener("change", () => {
+  const next = new URLSearchParams(location.search);
+  if (backendSelect.value === "auto") next.delete("backend");
+  else next.set("backend", backendSelect.value);
+  location.search = next.toString();
+});
+
+/** 按 URL 参数选择后端：auto 优先 WebGPU，失败或无支持时回退 WebGL2。 */
+async function createRenderer(): Promise<{ renderer?: ViewerRenderer; label: string; note: string }> {
+  if (requestedBackend === "webgl") {
+    return { renderer: undefined, label: "WebGL2", note: "已指定经典 WebGL2 后端。" };
+  }
+  try {
+    const { createWebGPURenderer } = await import("../src/webgpu");
+    const created = await createWebGPURenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+      powerPreference: "high-performance",
+      forceWebGL: false,
+    });
+    return {
+      renderer: created.renderer,
+      label: created.fellBack ? "WebGL2（回退）" : "WebGPU",
+      note: created.fellBack
+        ? `${created.fallbackReason ?? "WebGPU 不可用"}。功能一致，性能略低。`
+        : "使用 three/webgpu 的 WebGPURenderer，材质与 WebGL2 路径保持一致。",
+    };
+  } catch (error) {
+    console.warn("WebGPU 渲染器创建失败，回退到 WebGL2", error);
+    return {
+      renderer: undefined,
+      label: "WebGL2（回退）",
+      note: `WebGPU 初始化失败：${String((error as Error)?.message ?? error)}`,
+    };
+  }
 }
+
+async function boot(): Promise<void> {
+  const { renderer, label, note } = await createRenderer();
+  viewer = new MinecraftModelViewer({
+    canvas,
+    renderer,
+    autoRotate: true,
+    showGrid: true,
+  });
+  window.viewer = viewer;
+  backendBadge.textContent = label;
+  backendBadge.dataset.backend = viewer.backend;
+  backendNote.textContent = `${note} 切换后端会重新加载页面。`;
+
+  const initialSample = params.get("sample");
+  if (initialSample) {
+    window.__ready = false;
+    void loadSample(initialSample);
+  } else {
+    void loadSample("skin-steve");
+  }
+}
+
+void boot();

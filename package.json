@@ -1,6 +1,6 @@
 {
   "name": "mc-model-kit",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Three.js viewer plugin for GeckoLib / Bedrock models, YSM packages and Minecraft Steve/Alex skins",
   "type": "module",
   "main": "./dist/mc-model-kit.umd.cjs",
@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/mc-model-kit.js",
       "require": "./dist/mc-model-kit.umd.cjs"
+    },
+    "./webgpu": {
+      "types": "./dist/webgpu.d.ts",
+      "import": "./dist/mc-model-kit-webgpu.js"
     }
   },
   "files": [
@@ -27,7 +31,7 @@
   ],
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc --noEmit && vite build && tsc -p tsconfig.build.json && vite build -c vite.umd.config.ts",
+    "build": "tsc --noEmit && vite build && vite build -c vite.config.webgpu.ts && tsc -p tsconfig.build.json && vite build -c vite.umd.config.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --host 0.0.0.0",
     "check:license": "node scripts/check-license.mjs",

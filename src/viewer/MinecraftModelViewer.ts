@@ -16,12 +16,20 @@ import {
 import { isEncryptedYsm, isZip, loadModelPackage, loadModelPackageFromFiles } from "../ysm/loadPackage";
 import type { PackageData } from "../ysm/loadPackage";
 import { JavaModelJsonError, YsmEncryptedError } from "../ysm/errors";
+import type { RendererBackend, ViewerRenderer } from "../renderer/types";
+import { resolveRendererBackend } from "../renderer/types";
 
 export type ModelKind = "bedrock" | "skin" | "ysm";
 
 export interface ViewerOptions {
   canvas?: HTMLCanvasElement;
   container?: HTMLElement;
+  /**
+   * 自定义渲染器。传入 `three/webgpu` 的 WebGPURenderer 即可使用 WebGPU 后端
+   * （它会在不支持 WebGPU 的浏览器上自动回退到 WebGL2）。
+   * 不传时创建经典 `THREE.WebGLRenderer`。
+   */
+  renderer?: ViewerRenderer;
   background?: THREE.ColorRepresentation;
   autoRotate?: boolean;
   showGrid?: boolean;
@@ -54,8 +62,21 @@ export interface BedrockLoadOptions {
   mirror?: boolean;
 }
 
+/** WebGLRenderer 与 WebGPURenderer 的公共子集，避免在两套类型之间来回断言。 */
+interface RendererApi {
+  domElement: HTMLCanvasElement;
+  outputColorSpace?: unknown;
+  toneMapping?: unknown;
+  shadowMap?: { enabled: boolean };
+  setPixelRatio(value: number): void;
+  setSize(width: number, height: number, updateStyle?: boolean): void;
+  setAnimationLoop(callback: (() => void) | null): void;
+  render(scene: THREE.Object3D, camera: THREE.Camera): void;
+  dispose(): void;
+}
+
 export class MinecraftModelViewer {
-  readonly renderer: THREE.WebGLRenderer;
+  readonly renderer: ViewerRenderer;
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
@@ -83,27 +104,35 @@ export class MinecraftModelViewer {
   private ground: THREE.Mesh;
 
   constructor(options: ViewerOptions = {}) {
-    this.canvas =
-      options.canvas ??
-      (() => {
-        const canvas = document.createElement("canvas");
-        canvas.style.display = "block";
-        canvas.style.width = "100%";
-        canvas.style.height = "100%";
-        (options.container ?? document.body).appendChild(canvas);
-        return canvas;
-      })();
+    if (options.renderer) {
+      // 复用调用方提供的渲染器（WebGLRenderer 或 WebGPURenderer）。
+      this.renderer = options.renderer;
+      this.canvas =
+        options.canvas ??
+        ((options.renderer as any).domElement as HTMLCanvasElement);
+      if (options.container && !this.canvas.parentElement) {
+        options.container.appendChild(this.canvas);
+      }
+    } else {
+      this.canvas =
+        options.canvas ??
+        (() => {
+          const canvas = document.createElement("canvas");
+          canvas.style.display = "block";
+          canvas.style.width = "100%";
+          canvas.style.height = "100%";
+          (options.container ?? document.body).appendChild(canvas);
+          return canvas;
+        })();
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: this.canvas,
-      antialias: true,
-      alpha: true,
-      powerPreference: "high-performance",
-    });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.shadowMap.enabled = false;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+    }
+    this.configureRenderer();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(options.background ?? 0x0f1116);
@@ -139,7 +168,30 @@ export class MinecraftModelViewer {
     }
     window.addEventListener("resize", this.resize);
 
-    this.renderer.setAnimationLoop(() => this.tick());
+    this.gfx.setAnimationLoop(() => this.tick());
+  }
+
+  /** 渲染器统一入口：两套后端共享的最小 API。 */
+  private get gfx(): RendererApi {
+    return this.renderer as unknown as RendererApi;
+  }
+
+  /** 实际生效的渲染后端。WebGPURenderer 在无 WebGPU 时会回退成 `webgl`。 */
+  get backend(): RendererBackend {
+    return resolveRendererBackend(this.renderer);
+  }
+
+  /** 是否使用 WebGPU 后端（回退到 WebGL2 时为 false）。 */
+  get isWebGPU(): boolean {
+    return this.backend === "webgpu";
+  }
+
+  private configureRenderer(): void {
+    const gfx = this.gfx;
+    gfx.outputColorSpace = THREE.SRGBColorSpace;
+    gfx.toneMapping = THREE.NoToneMapping;
+    if (gfx.shadowMap) gfx.shadowMap.enabled = false;
+    gfx.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   }
 
   private setupLights(): void {
@@ -216,7 +268,7 @@ export class MinecraftModelViewer {
     const height = Math.max(1, parent?.clientHeight || window.innerHeight);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height, false);
+    this.gfx.setSize(width, height, false);
   };
 
   private tick(): void {
@@ -228,7 +280,7 @@ export class MinecraftModelViewer {
       this.player.update(delta);
       this.player.apply();
     }
-    this.renderer.render(this.scene, this.camera);
+    this.gfx.render(this.scene, this.camera);
   }
 
   get info(): ModelInfo | null {
@@ -637,9 +689,9 @@ export class MinecraftModelViewer {
 
   dispose(): void {
     this.clearModel();
-    this.renderer.setAnimationLoop(null);
+    this.gfx.setAnimationLoop(null);
     this.controls.dispose();
-    this.renderer.dispose();
+    this.gfx.dispose();
     this.resizeObserver?.disconnect();
     window.removeEventListener("resize", this.resize);
   }

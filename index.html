@@ -17,7 +17,10 @@
             <p>GeckoLib · Bedrock · YSM · Steve / Alex</p>
           </div>
         </div>
-        <div class="badge" id="statusBadge">就绪</div>
+        <div class="badges">
+          <div class="badge backend" id="backendBadge">WebGL2</div>
+          <div class="badge" id="statusBadge">就绪</div>
+        </div>
       </header>
 
       <aside class="panel">
@@ -93,9 +96,19 @@
           </div>
         </section>
 
+        <section class="group">
+          <h2>渲染后端</h2>
+          <select id="backendSelect">
+            <option value="auto">自动（优先 WebGPU）</option>
+            <option value="webgpu">WebGPU</option>
+            <option value="webgl">WebGL2</option>
+          </select>
+          <p class="backend-note" id="backendNote">切换后端会重新加载页面。</p>
+        </section>
+
         <footer class="panel-footer">
           <p>渲染核心：Three.js</p>
-          <p><code>mc-model-kit</code> v0.2</p>
+          <p><code>mc-model-kit</code> v0.3</p>
         </footer>
       </aside>
 
